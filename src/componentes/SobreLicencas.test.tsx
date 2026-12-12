@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { ehLicencasValidas } from "../estado/useLicencas";
+import { version as versaoPacote } from "../../package.json";
 import { ServicoCliporaSimulado } from "../servicos/simulado";
 import type { VerificacaoYtdlp } from "../tipos/contrato";
 import { SobreLicencas } from "./SobreLicencas";
@@ -144,7 +145,7 @@ describe("SobreLicencas: erros", () => {
     const alerta = await screen.findByRole("alert");
     expect(alerta).toHaveTextContent("Não foi possível carregar as informações de licença.");
     expect(alerta).toHaveTextContent(/reinstale o clipora/i);
-    expect(screen.getByText(/Clipora 0\.1\.0/)).toBeInTheDocument();
+    expect(screen.getByText(`Clipora ${versaoPacote}`, { exact: false })).toBeInTheDocument();
     expect(screen.getByRole("dialog")).toHaveTextContent(/programas separados/);
 
     const espiao = vi.spyOn(servico, "obter_licencas");

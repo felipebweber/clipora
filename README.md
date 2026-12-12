@@ -8,7 +8,7 @@
 
 Clipora is a free, open source desktop app for **macOS, Windows and Linux** that downloads one public video at a time from **Instagram Reels, TikTok and YouTube**. Paste a link, preview the video, pick the quality and save it as an MP4 file on your computer.
 
-> Clipora is in active development (version 0.1.0).
+> Clipora is in active development (version 0.1.1).
 
 ### What it does
 
@@ -114,7 +114,7 @@ Project documentation is written in Portuguese.
 
 O Clipora é um aplicativo desktop gratuito e open source para **macOS, Windows e Linux** que baixa um vídeo público por vez do **Instagram Reels, TikTok e YouTube**. Cole um link, veja a prévia, escolha a qualidade e salve o vídeo em MP4 no seu computador.
 
-> O Clipora está em desenvolvimento (versão 0.1.0).
+> O Clipora está em desenvolvimento (versão 0.1.1).
 
 ### O que ele faz
 

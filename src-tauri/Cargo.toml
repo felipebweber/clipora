@@ -1,6 +1,6 @@
 [package]
 name = "clipora"
-version = "0.1.0"
+version = "0.1.1"
 description = "Download one public video at a time from Instagram Reels, TikTok and YouTube"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/felipebweber/clipora"
