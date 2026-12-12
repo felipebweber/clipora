@@ -313,6 +313,39 @@ fn diagnostico_candidato_compativel(texto: &str) -> Result<(), ErroClipora> {
     }
 }
 
+/// Monta o programa do smoke com a mesma convenção de chamada do yt-dlp.
+///
+/// Até o yt-dlp-ejs 0.8.0, `lib` expõe as bibliotecas direto, o core as lê como
+/// globais e `jsc` é a função. Desde o 0.9.0, elas ficam em `lib.lib`, o core as
+/// pede por `require` e a função é `jsc.default`.
+fn montar_script_smoke(fixture: &serde_json::Value, lib: &[u8], core: &[u8]) -> String {
+    const PREPARO: &str = r#"
+const bibliotecas = lib.lib ?? lib;
+if (!lib.lib) Object.assign(globalThis, lib);
+function require(nome) {
+  if (!Object.hasOwn(bibliotecas, nome)) throw new Error(`Biblioteca ausente: ${nome}`);
+  return bibliotecas[nome];
+}
+"#;
+    const CHAMADA: &str = r#"
+const resolver = typeof jsc === "function" ? jsc : jsc.default;
+const solver = resolver({
+  type: fixture.type,
+  preprocessed_player: fixture.preprocessed_player,
+  requests: fixture.requests,
+});
+const ast = bibliotecas.meriyah.parse(fixture.parserProgram);
+const parser = bibliotecas.astring.generate(ast).trim();
+console.log(JSON.stringify({ solver, parser }));
+"#;
+    // A fixture entra como JSON seguro, sem interpolação de conteúdo JS.
+    format!(
+        "const fixture = {fixture};\n{}{PREPARO}{}{CHAMADA}",
+        String::from_utf8_lossy(lib),
+        String::from_utf8_lossy(core)
+    )
+}
+
 async fn smoke_deno_solver(
     deno: &Path,
     lib: &[u8],
@@ -322,14 +355,7 @@ async fn smoke_deno_solver(
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!("../../tests/fixtures/youtube/ejs-smoke.json"))
             .map_err(erro_atualizacao_nao_suportada)?;
-    let json_input = serde_json::to_string(&fixture).map_err(erro_atualizacao_nao_suportada)?;
-    let script = format!(
-        "{}\nObject.assign(globalThis, lib);\n{}\nconst input = {{type: fixture.type, preprocessed_player: fixture.preprocessed_player, requests: fixture.requests}};\nconst solver = jsc(input);\nconst ast = lib.meriyah.parse(fixture.parserProgram);\nconst parser = lib.astring.generate(ast).trim();\nconsole.log(JSON.stringify({{solver, parser}}));\n",
-        String::from_utf8_lossy(lib),
-        String::from_utf8_lossy(core)
-    );
-    // O objeto fixture é criado no harness usando JSON seguro, sem interpolação de conteúdo JS.
-    let script = format!("const fixture = {json_input};\n{script}");
+    let script = montar_script_smoke(&fixture, lib, core);
     if script.len() > LIMITE_ENTRADA_DENO {
         return Err(erro_atualizacao_nao_suportada(
             "entrada do smoke Deno excede 1 MiB",
@@ -552,20 +578,90 @@ mod tests {
         );
     }
 
+    fn executar_script_smoke(lib: &str, core: &str) -> std::process::Output {
+        use std::io::Write;
+        let fixture = serde_json::json!({
+            "type": "preprocessed",
+            "preprocessed_player": "player",
+            "requests": ["pedido"],
+            "parserProgram": "programa"
+        });
+        let mut node = std::process::Command::new("node")
+            .arg("-")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let script = montar_script_smoke(&fixture, lib.as_bytes(), core.as_bytes());
+        node.stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+        node.wait_with_output().unwrap()
+    }
+
+    const BIBLIOTECAS_FALSAS: &str =
+        "{meriyah: {parse: (t) => `ast:${t}`}, astring: {generate: (a) => `${a} `}}";
+
+    fn conferir_script_smoke(lib: &str, core: &str) {
+        let saida = executar_script_smoke(lib, core);
+        assert!(
+            saida.status.success(),
+            "{}",
+            String::from_utf8_lossy(&saida.stderr)
+        );
+        let valor: serde_json::Value = serde_json::from_slice(&saida.stdout).unwrap();
+        assert_eq!(
+            valor,
+            serde_json::json!({"solver": "ast:player", "parser": "ast:programa"})
+        );
+    }
+
+    #[test]
+    fn smoke_aceita_solver_com_bibliotecas_globais() {
+        // yt-dlp-ejs 0.8.0 (yt-dlp 2026.10.26).
+        conferir_script_smoke(
+            &format!("var lib = {BIBLIOTECAS_FALSAS};"),
+            "var jsc = ((m) => (entrada) => m.parse(entrada.preprocessed_player))(meriyah);",
+        );
+    }
+
+    #[test]
+    fn smoke_aceita_solver_com_require_e_export_default() {
+        // yt-dlp-ejs 0.9.0 (yt-dlp 2026.12.06).
+        conferir_script_smoke(
+            &format!("var lib = {{lib: {BIBLIOTECAS_FALSAS}}};"),
+            "var jsc = (() => { const m = require(\"meriyah\"); return {default: (entrada) => m.parse(entrada.preprocessed_player)}; })();",
+        );
+    }
+
+    #[test]
+    fn smoke_recusa_solver_que_pede_biblioteca_desconhecida() {
+        let saida = executar_script_smoke(
+            &format!("var lib = {{lib: {BIBLIOTECAS_FALSAS}}};"),
+            "var jsc = (() => { require(\"fs\"); return {default: () => null}; })();",
+        );
+        assert!(!saida.status.success());
+    }
+
     #[test]
     #[ignore = "smoke real local do candidato yt-dlp e Deno, sem rede nem mídia"]
     fn conferir_candidato_real_offline() {
         let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries");
-        let yt_dlp = raiz.join("yt-dlp").join(if cfg!(windows) {
-            "yt-dlp.exe"
-        } else {
-            "yt-dlp"
-        });
-        let deno = raiz.join("deno").join(if cfg!(windows) {
-            "clipora-deno.exe"
-        } else {
-            "clipora-deno"
-        });
+        // As variáveis permitem conferir uma release nova antes de empacotá-la.
+        let caminho = |variavel: &str, pasta: &str, nome: &str| {
+            std::env::var_os(variavel).map_or_else(
+                || {
+                    raiz.join(pasta)
+                        .join(format!("{nome}{}", std::env::consts::EXE_SUFFIX))
+                },
+                std::path::PathBuf::from,
+            )
+        };
+        let yt_dlp = caminho("CLIPORA_TESTE_YTDLP", "yt-dlp", "yt-dlp");
+        let deno = caminho("CLIPORA_TESTE_DENO", "deno", "clipora-deno");
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

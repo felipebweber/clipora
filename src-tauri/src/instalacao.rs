@@ -486,9 +486,14 @@ mod tests {
         } else {
             "clipora-deno"
         };
-        let deno = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("binaries/deno")
-            .join(deno_nome);
+        let deno = std::env::var_os("CLIPORA_TESTE_DENO").map_or_else(
+            || {
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("binaries/deno")
+                    .join(deno_nome)
+            },
+            PathBuf::from,
+        );
         let resultado = atualizar(dir.path(), versao, &canal, &deno)
             .await
             .expect("atualização real falhou");
